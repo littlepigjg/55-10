@@ -2,19 +2,24 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QLineEdit,
     QTextEdit, QPushButton, QGroupBox, QLabel, QListWidget,
     QDialog, QDialogButtonBox, QMessageBox, QCheckBox, QSplitter,
-    QTableWidget, QTableWidgetItem, QHeaderView, QProgressBar
+    QTableWidget, QTableWidgetItem, QHeaderView, QProgressBar, QPushButton,
 )
 from PyQt6.QtCore import pyqtSignal, Qt
 
 from ..models import BookMeta
+from ..tags import TagManager
+from .tag_widgets import TagInputWidget
 
 
 class MetadataEditPanel(QWidget):
     save_requested = pyqtSignal(list, dict)
+    open_tag_manager_requested = pyqtSignal()
+    auto_tag_requested = pyqtSignal(list)
 
-    def __init__(self, parent=None):
+    def __init__(self, tag_manager: TagManager = None, parent=None):
         super().__init__(parent)
         self._books: list = []
+        self._tag_manager = tag_manager
         self._init_ui()
 
     def _init_ui(self):
@@ -52,9 +57,19 @@ class MetadataEditPanel(QWidget):
         self.desc_edit.setMaximumHeight(100)
         form_layout.addRow("简介:", self.desc_edit)
 
-        self.tags_edit = QLineEdit()
-        self.tags_edit.setPlaceholderText("用逗号分隔标签")
-        form_layout.addRow("标签:", self.tags_edit)
+        self.tags_input = TagInputWidget(self._tag_manager)
+        self.tags_input.tags_changed.connect(self._on_tags_changed)
+        form_layout.addRow("标签:", self.tags_input)
+
+        tag_btn_row = QHBoxLayout()
+        self.auto_tag_btn = QPushButton("🤖 自动打标签")
+        self.auto_tag_btn.clicked.connect(self._on_auto_tag)
+        tag_btn_row.addWidget(self.auto_tag_btn)
+        self.manage_tags_btn = QPushButton("🏷️ 标签管理")
+        self.manage_tags_btn.clicked.connect(self.open_tag_manager_requested)
+        tag_btn_row.addWidget(self.manage_tags_btn)
+        tag_btn_row.addStretch()
+        form_layout.addRow("", tag_btn_row)
 
         layout.addWidget(form_group)
 
@@ -77,6 +92,10 @@ class MetadataEditPanel(QWidget):
         layout.addWidget(batch_group)
         layout.addStretch()
 
+    def set_tag_manager(self, tag_manager: TagManager):
+        self._tag_manager = tag_manager
+        self.tags_input.set_tag_manager(tag_manager)
+
     def set_books(self, books: list):
         self._books = books
         if not books:
@@ -91,7 +110,12 @@ class MetadataEditPanel(QWidget):
             self.isbn_edit.setText(b.isbn)
             self.lang_edit.setText(b.language)
             self.desc_edit.setText(b.description)
-            self.tags_edit.setText(", ".join(b.tags))
+            if self._tag_manager:
+                book_tags = self._tag_manager.get_book_tags(b.file_path)
+                tag_names = [bt.tag_name for bt in book_tags if not bt.is_inherited]
+                self.tags_input.set_tags(tag_names)
+            else:
+                self.tags_input.set_tags(b.tags)
         else:
             self._clear_fields()
             self.title_edit.setPlaceholderText(f"共 {len(books)} 本书选中")
@@ -99,11 +123,19 @@ class MetadataEditPanel(QWidget):
     def _clear_fields(self):
         for w in [
             self.title_edit, self.author_edit, self.publisher_edit,
-            self.date_edit, self.isbn_edit, self.lang_edit, self.tags_edit,
+            self.date_edit, self.isbn_edit, self.lang_edit,
         ]:
             w.clear()
             w.setPlaceholderText("")
         self.desc_edit.clear()
+        self.tags_input.clear()
+
+    def _on_tags_changed(self, tags: list):
+        pass
+
+    def _on_auto_tag(self):
+        if self._books:
+            self.auto_tag_requested.emit(self._books)
 
     def _on_save(self):
         changes = {}
@@ -121,8 +153,18 @@ class MetadataEditPanel(QWidget):
             changes["language"] = self.lang_edit.text()
         if self.desc_edit.toPlainText():
             changes["description"] = self.desc_edit.toPlainText()
-        if self.tags_edit.text():
-            changes["tags"] = [t.strip() for t in self.tags_edit.text().split(",") if t.strip()]
+
+        new_tags = self.tags_input.get_tags()
+        if new_tags:
+            changes["tags"] = new_tags
+            if self._tag_manager and self._books:
+                for book in self._books:
+                    existing_tags = self._tag_manager.get_book_tags(book.file_path)
+                    for bt in existing_tags:
+                        if not bt.is_inherited:
+                            self._tag_manager.remove_book_tag(book.file_path, bt.tag_name)
+                    for i, tag_name in enumerate(new_tags):
+                        self._tag_manager.add_book_tag(book.file_path, tag_name, order=i)
 
         if not changes:
             QMessageBox.information(self, "提示", "没有修改内容")

@@ -58,7 +58,7 @@ class OpenLibrarySource:
             cover_url = ""
             if edition_keys:
                 cover_url = f"https://covers.openlibrary.org/b/olid/{edition_keys[0]}/M.jpg"
-            return {
+            result = {
                 "title": doc.get("title", ""),
                 "author": author,
                 "publisher": ", ".join(doc.get("publisher", [])),
@@ -68,8 +68,28 @@ class OpenLibrarySource:
                 "source": "openlibrary",
                 "cover_url": cover_url,
             }
+            tags = self._extract_tags(doc)
+            if tags:
+                result["tags"] = tags
+            return result
         except Exception:
             return None
+
+    def _extract_tags(self, doc: dict) -> List[str]:
+        tags = []
+        try:
+            subjects = doc.get("subject", [])
+            if isinstance(subjects, list):
+                tags.extend([s for s in subjects if isinstance(s, str)])
+            subject_places = doc.get("subject_place", [])
+            if isinstance(subject_places, list):
+                tags.extend([s for s in subject_places if isinstance(s, str)])
+            subject_people = doc.get("subject_person", [])
+            if isinstance(subject_people, list):
+                tags.extend([s for s in subject_people if isinstance(s, str)])
+        except Exception:
+            pass
+        return list(dict.fromkeys(tags))[:15]
 
     def _parse_ol_isbn(self, data: dict, isbn: str) -> Optional[Dict]:
         try:
@@ -83,7 +103,7 @@ class OpenLibrarySource:
             publishers = data.get("publishers", [])
             publisher = publishers[0] if publishers else ""
             publish_date = data.get("publish_date", "")
-            return {
+            result = {
                 "title": title,
                 "author": ", ".join(authors),
                 "publisher": publisher if isinstance(publisher, str) else publisher.get("name", ""),
@@ -91,5 +111,9 @@ class OpenLibrarySource:
                 "isbn": isbn,
                 "source": "openlibrary",
             }
+            tags = self._extract_tags(data)
+            if tags:
+                result["tags"] = tags
+            return result
         except Exception:
             return None

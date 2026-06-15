@@ -258,7 +258,31 @@ class DoubanSource:
         if desc_elem:
             result["description"] = desc_elem.get_text(strip=True)[:300]
 
+        tags = self._extract_tags(soup)
+        if tags:
+            result["tags"] = tags
+
         return result if result.get("title") else None
+
+    def _extract_tags(self, soup) -> List[str]:
+        tags = []
+        try:
+            tag_section = soup.select_one("div#db-tags-section")
+            if tag_section:
+                tag_links = tag_section.select("a.tag")
+                for link in tag_links:
+                    tag_name = link.get_text(strip=True)
+                    if tag_name:
+                        tags.append(tag_name)
+            if not tags:
+                tag_links = soup.select("a[href*='/tag/']")
+                for link in tag_links[:10]:
+                    tag_name = link.get_text(strip=True)
+                    if tag_name and len(tag_name) < 20:
+                        tags.append(tag_name)
+        except Exception:
+            pass
+        return list(dict.fromkeys(tags))[:15]
 
     @staticmethod
     def _extract_field(text: str, label: str) -> str:
